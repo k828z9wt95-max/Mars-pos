@@ -36,8 +36,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1p
 .row{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:10px}
 .row label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.row input,.row select{width:100%;font-size:16px;color:var(--ink)}
 body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:none!important}
-</style></head><body>
-<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="dashb">Sales</button><button id="histb">Orders</button><button id="mode">Edit menu</button></div></header>
+body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#lock{display:grid;gap:12px;max-width:320px;margin:15vh auto 0;text-align:center}#lock input{font-size:24px;text-align:center;letter-spacing:.4em}
+</style></head><body class="locked">
+<form id="lock" autocomplete="off"><h1>MARS</h1><label id="ltitle" for="pin">Enter PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="6"><button class="on" id="pinok">Continue</button><p class="note" id="lmsg" role="status"></p></form>
+<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="dashb">Sales</button><button id="histb">Orders</button><button id="lockb">Lock</button><button id="mode">Edit menu</button></div></header>
 
 <main id="sell" class="layout">
  <section><nav class="tabs" id="tabs"></nav><div class="tiles" id="tiles"></div></section>
@@ -60,10 +62,11 @@ body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:no
 <main id="hist" hidden><h2>Orders</h2><div id="olist"></div><button id="back">Back to billing</button></main>
 
 <main id="admin" hidden>
- <p class="note">Sample items are placeholders. Changes stay on this iPad only. No PIN protects this screen yet.</p>
+ <p class="note">Sample items are placeholders. Changes stay on this iPad only.</p>
  <div class="row"><label>Default GST rate % (prices include GST)<input id="rate" inputmode="decimal"></label></div>
  <div class="row"><button id="backup">Back up all data</button><label>Restore from a backup file<input type="file" id="restore" accept=".json,application/json"></label></div>
  <p class="note" id="bmsg"></p>
+ <button id="pins">Change PINs</button>
  <div id="items"></div>
  <button id="add" class="on">Add product</button>
 </main>
@@ -151,7 +154,56 @@ function editor(){
 function parseRate(s,old,blank){if(!s.trim())return blank;const n=Number(s);return n>=0&&n<=100?n:old}
 $("rate").onchange=e=>{S.rate=parseRate(e.target.value,S.rate,S.rate);e.target.value=S.rate;save()};
 $("add").onclick=()=>{const id=Math.max(0,...S.menu.map(p=>p.id))+1;S.menu.push({id,cat,name:"New product",price:0,rate:null,on:true});save();editor();$("n"+id).focus()};
+let role=null,setup=null,idle=Date.now();
+async function hashPin(pin,salt){
+  const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(pin),"PBKDF2",false,["deriveBits"]);
+  const bits=await crypto.subtle.deriveBits({name:"PBKDF2",hash:"SHA-256",salt:new TextEncoder().encode(salt),iterations:100000},key,256);
+  return Array.from(new Uint8Array(bits),b=>b.toString(16).padStart(2,"0")).join("");
+}
+const STEPS=["Create an Admin PIN (6 digits)","Type the Admin PIN again","Create a different Staff PIN","Type the Staff PIN again"];
+function lock(changing){
+  role=null;setup=changing||!S.auth?{step:0,pins:[]}:null;
+  document.body.classList.add("locked");$("pin").value="";$("lmsg").textContent="";
+  $("ltitle").textContent=setup?STEPS[0]:"Enter Admin or Staff PIN";
+}
+function unlock(r){
+  role=r;idle=Date.now();document.body.classList.remove("locked");$("pin").value="";
+  $("mode").hidden=$("csv").hidden=r!=="admin";show("sell");
+}
+let busy=false;
+$("lock").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  const pin=$("pin").value,say=t=>$("lmsg").textContent=t;$("pin").value="";
+  if(!setup&&Date.now()<(S.until||0))return say("Locked. Try again in "+Math.ceil((S.until-Date.now())/60000)+" min.");
+  if(!/^\d{6}$/.test(pin))return say("Enter exactly 6 digits.");
+  busy=true;
+  try{
+    if(setup){
+      const n=setup.step;
+      if(n%2&&pin!==setup.pins[n-1]){setup.step=n-1;say("Those did not match. Try again.")}
+      else if(n===2&&pin===setup.pins[0])say("Staff PIN must differ from Admin PIN.");
+      else{setup.pins[n]=pin;setup.step=n+1;say("")}
+      if(setup.step<4){$("ltitle").textContent=STEPS[setup.step];return}
+      const salt=crypto.randomUUID();
+      S.auth={salt,admin:await hashPin(setup.pins[0],salt),staff:await hashPin(setup.pins[2],salt)};
+      S.tries=0;S.until=0;const ok=save();setup=null;unlock("admin");
+      if(!ok)$("net").textContent="PINs could not be saved on this iPad.";
+      return;
+    }
+    const h=await hashPin(pin,S.auth.salt),r=h===S.auth.admin?"admin":h===S.auth.staff?"staff":null;
+    if(r){S.tries=0;save();return unlock(r)}
+    S.tries=(S.tries||0)+1;
+    if(S.tries>=5){S.tries=0;S.until=Date.now()+15*60000;say("5 wrong tries. Locked for 15 minutes.")}else say("Wrong PIN.");
+    save();
+  }finally{busy=false}
+};
+$("lockb").onclick=()=>lock();
+$("pins").onclick=()=>lock(true);
+for(const ev of ["pointerdown","keydown","input"]) addEventListener(ev,()=>{if(role&&Date.now()-idle>300000)return lock();idle=Date.now()},true);
+const idleCheck=()=>{if(role&&Date.now()-idle>300000)lock()};
+setInterval(idleCheck,10000);addEventListener("visibilitychange",idleCheck);
 function show(v){
+  if(v==="admin"&&role!=="admin")return;
   for(const id of ["sell","admin","rcpt","hist","dash"]) $(id).hidden=id!==v;
   $("jump").hidden=v!=="sell";$("mode").textContent=v==="admin"?"Back to billing":"Edit menu";
   if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history(); if(v==="dash")dashboard();
@@ -166,7 +218,7 @@ $("take").onclick=()=>{
   function check(){const c=payCheck(inputs.map(i=>i.value),t.total);done.disabled=!c.ok;
     status.textContent=c.ok?"Amounts match the total.":c.left>0?rs(c.left)+" still to pay":rs(-c.left)+" more than the total";return c}
   function finish(){const c=check();if(!c.ok)return;done.disabled=true;
-    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map(l=>({name:l.name,qty:l.qty,price:l.price})),...t,parts:c.parts};
+    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map(l=>({name:l.name,qty:l.qty,price:l.price})),...t,parts:c.parts,by:role};
     S.seq=o.no;(S.orders=S.orders||[]).push(o);S.cart={};S.dval="";$("dval").value="";
     receipt(o,save())}
   $("paybox").replaceChildren(...METHODS.map((m,i)=>el("div",{className:"pay"},
@@ -194,7 +246,7 @@ function receipt(o,saved=true,old=false){
     const reason=$("reason").value.trim();
     if(!reason){$("vmsg").textContent="Type a reason first.";return}
     if(armed!==type){armed=type;$("vcancel").textContent="Cancel order";$("vrefund").textContent="Refund order";btn.textContent="Tap again to confirm";return}
-    o.void={type,reason,at:Date.now()};const ok=save();receipt(o,true,true);if(!ok)$("rstat").textContent="Could not save this change on the iPad."}};
+    o.void={type,reason,at:Date.now(),by:role};const ok=save();receipt(o,true,true);if(!ok)$("rstat").textContent="Could not save this change on the iPad."}};
   arm($("vcancel"),"Cancelled","Cancel order");arm($("vrefund"),"Refunded","Refund order");
   $("share").hidden=!navigator.share;
   $("share").onclick=()=>navigator.share({text}).catch(()=>{});
@@ -219,7 +271,7 @@ async function giveFile(name,text,type){
   if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
   el("a",{href:URL.createObjectURL(file),download:name}).click();
 }
-$("csv").onclick=()=>giveFile("mars-sales-"+$("day").value+".csv","\ufeff"+csvText(picked()),"text/csv");
+$("csv").onclick=()=>role==="admin"&&giveFile("mars-sales-"+$("day").value+".csv","\ufeff"+csvText(picked()),"text/csv");
 function history(){
   const all=[...(S.orders||[])].reverse();
   $("olist").replaceChildren(...(all.length?all.map(o=>el("button",{className:"order",onclick:()=>receipt(o,true,true)},
@@ -237,7 +289,7 @@ $("restore").onchange=async e=>{
   if(!valid(d)){$("bmsg").textContent="That file is not a MARS backup. Nothing changed.";return}
   pending=d;
   $("bmsg").replaceChildren("This replaces everything here ("+(S.orders||[]).length+" orders) with the backup ("+(d.orders||[]).length+" orders). ",
-    el("button",{textContent:"Replace data",onclick:()=>{S=pending;broken=false;const ok=save();editor();$("dtype").value=S.dtype;$("dval").value=S.dval;$("bmsg").textContent=ok?"Backup restored.":"Could not save the backup on this iPad."}}));
+    el("button",{textContent:"Replace data",onclick:()=>{S={...pending,auth:S.auth,tries:S.tries,until:S.until};broken=false;const ok=save();editor();$("dtype").value=S.dtype;$("dval").value=S.dval;$("bmsg").textContent=ok?"Backup restored.":"Could not save the backup on this iPad."}}));
 };
 const net=()=>$("net").textContent=broken?"Saved data cannot be read. Do not bill; restore a backup.":navigator.onLine?"Online":"Offline · bills still save";
 addEventListener("online",net);addEventListener("offline",net);net();
@@ -248,6 +300,6 @@ $("dtype").onchange=e=>{S.dtype=e.target.value;totals()};
 $("dval").oninput=e=>{if(toPaise(e.target.value)===null)e.target.value=S.dval;S.dval=e.target.value;totals()};
 $("clear").onclick=()=>{S.cart={};S.dval="";$("dval").value="";draw()};
 $("jump").onclick=()=>$("bill").scrollIntoView({behavior:"smooth"});
-draw();
+lock();
 </script>
 </body></html>
