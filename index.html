@@ -75,6 +75,7 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
  <div class="row"><label>Default GST rate % (prices include GST)<input id="rate" inputmode="decimal"></label></div>
  <div class="row"><button id="backup">Back up all data</button><label>Restore from a backup file<input type="file" id="restore" accept=".json,application/json"></label></div>
  <p class="note" id="bmsg"></p>
+ <div class="row"><label>Owner's WhatsApp number (gets each order when picked up)<input id="owner" inputmode="tel" placeholder="10-digit mobile number"></label><p class="note" id="omsg" role="status"></p></div>
  <button id="pins">Change PINs</button>
  <div class="row"><label>Default HSN/SAC code<input id="code"></label><button id="gston"></button><p class="note">Turn tax invoices on only after your accountant confirms the rates, codes and invoice layout. Numbers look like MARS/26-27/0001.</p></div>
  <div id="items"></div>
@@ -82,7 +83,7 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
 </main>
 
 <script>
-const CATS=["Hot Coffee","Cold Coffee","Snacks / Food","Desserts","Non-coffee Beverages"];
+const CATS=["Hot Coffee","Cold Coffee","Snacks / Food","Desserts","Non-coffee Beverages","Add-ons"];
 /*logic*/
 function toPaise(s){const m=/^(\d{0,7})(?:\.(\d{0,2}))?$/.exec(String(s).trim());return m?(+m[1]||0)*100+ +((m[2]||"").padEnd(2,"0")):null}
 function calc(lines,type,val,defRate){ // lines: {price(paise),qty,rate|null}
@@ -139,7 +140,7 @@ const $=id=>document.getElementById(id), rs=p=>"₹"+(p/100).toFixed(2);
 let broken=false; // never overwrite saved data that cannot be read
 const valid=d=>d&&Array.isArray(d.menu)&&typeof d.cart==="object"&&d.cart&&(!d.orders||Array.isArray(d.orders));
 const load=()=>{try{const raw=localStorage.getItem("mars1");if(!raw)return null;const d=JSON.parse(raw);if(valid(d))return d;broken=true}catch(e){broken=true}return null};
-let S=load()||{rate:5,menu:CATS.map((c,i)=>({id:i+1,cat:c,name:"Sample item "+(i+1),price:(i+1)*2000+6000,rate:null,on:true})),cart:{},dtype:"pct",dval:""};
+let S=load()||{rate:5,menu:CATS.slice(0,5).map((c,i)=>({id:i+1,cat:c,name:"Sample item "+(i+1),price:(i+1)*2000+6000,rate:null,on:true})),cart:{},dtype:"pct",dval:""};
 let cat=CATS[0];
 S.code??="996331";
 const save=()=>{if(broken)return false;try{localStorage.setItem("mars1",JSON.stringify(S));return true}catch(e){return false}};
@@ -167,7 +168,7 @@ function totals(){
 }
 function editor(){
   const field=(label,node)=>el("label",{},label,node);
-  $("rate").value=S.rate;$("code").value=S.code;
+  $("rate").value=S.rate;$("code").value=S.code;$("owner").value=S.owner||"";$("omsg").textContent="";
   const g=$("gston");let sure=false;g.textContent=S.gstOn?"Tax invoices: ON":"Tax invoices: OFF";g.className=S.gstOn?"on":"";
   g.onclick=()=>{if(!sure){sure=true;g.textContent=S.gstOn?"Tap again to turn OFF":"Accountant confirmed? Tap again";return}S.gstOn=!S.gstOn;save();editor()};
   $("items").replaceChildren(...S.menu.map(p=>{
@@ -181,6 +182,11 @@ function editor(){
   }));
 }
 function parseRate(s,old,blank){if(!s.trim())return blank;const n=Number(s);return n>=0&&n<=100?n:old}
+$("owner").onchange=e=>{let d=e.target.value.replace(/\D/g,"");if(d.length===10)d="91"+d;
+  if(d&&(d.length<11||d.length>15)){$("omsg").textContent="Enter a 10-digit number, or include the country code.";return}
+  S.owner=d;$("omsg").textContent=save()?(d?"Saved: +"+d:"Owner alerts are off."):"Could not save on this iPad.";e.target.value=d};
+const ownerText=o=>["MARS order #"+o.no+(o.void?" ("+o.void.type.toUpperCase()+")":""),when(o.at),...o.lines.map(l=>l.qty+" x "+l.name),"Total: "+rs(o.total),...o.parts.map(x=>x.m+": "+rs(x.p))].join("\n");
+const tellOwner=o=>{location.href="whatsapp://send?phone="+S.owner+"&text="+encodeURIComponent(ownerText(o))};
 $("print").onclick=()=>window.print();
 $("code").onchange=e=>{S.code=e.target.value.trim();save()};
 $("rate").onchange=e=>{S.rate=parseRate(e.target.value,S.rate,S.rate);e.target.value=S.rate;save()};
@@ -305,6 +311,7 @@ function barista(){
 function pickup(o){
   o.picked=Date.now();if(!save()){delete o.picked;$("qmsg").textContent="Could not save on this iPad.";return}
   barista();$("qmsg").replaceChildren("Order #"+o.no+" picked up. ",el("button",{textContent:"Undo",onclick:()=>{delete o.picked;if(!save())o.picked=Date.now();barista();$("qmsg").textContent=""}}));
+  if(S.owner)tellOwner(o);
 }
 $("barb").onclick=()=>show("bar");
 const picked=()=>{const d=$("day").value;return (S.orders||[]).filter(o=>d==="all"||dayOf(o.at)===d)};
