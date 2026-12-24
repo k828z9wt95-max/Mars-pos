@@ -31,6 +31,7 @@ button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid
 .pay{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;margin-top:8px}.pay input{width:100%}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;max-width:420px;font:14px/1.6 ui-monospace,Menlo,monospace}
 .acts{display:flex;flex-wrap:wrap;gap:8px}.acts a{display:inline-flex;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);text-decoration:none}
+@media print{header,#jump,.acts,#voidbox,#cust,#rstat{display:none!important}body{background:#fff;padding:0}pre{border:0;max-width:none}}
 .order{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:8px}
 #jump{position:fixed;left:0;right:0;bottom:0;margin:0 16px calc(12px + env(safe-area-inset-bottom,0px))}
 .row{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:10px}
@@ -50,12 +51,13 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
   <button class="wide on" id="take">Take payment</button>
   <div id="paybox" hidden></div>
   <button class="wide" id="clear">Clear bill</button>
-  <p class="note">Test version. GST rates are not verified, and orders are saved only on this iPad, not synced. Do not use for sales.</p>
+  <p class="note">Orders are saved only on this iPad, not synced. Back up every event day.</p>
  </aside>
 </main>
 <button id="jump" class="on"></button>
 
-<main id="rcpt" hidden><p id="rstat" class="note"></p><pre id="rtext"></pre><div class="acts"><button id="share">Share</button><button id="copy">Copy receipt</button><a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a><button id="next" class="on">New bill</button></div>
+<main id="rcpt" hidden><p id="rstat" class="note"></p><pre id="rtext"></pre><div class="acts"><button id="share">Share</button><button id="copy">Copy</button><button id="print">Print / PDF</button><button id="kind"></button><a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a><button id="next" class="on">New bill</button></div>
+<div id="cust" class="row" hidden><label>Customer name (if needed)<input id="cname"></label><label>Customer address<input id="caddr"></label><label>Customer GSTIN<input id="cgst"></label><p class="note" id="cwarn"></p></div>
 <div id="voidbox" class="row" hidden><label>Reason for cancelling or refunding<input id="reason" maxlength="200"></label><button id="vcancel">Cancel order</button><button id="vrefund">Refund order</button><p class="note" id="vmsg"></p></div></main>
 <main id="dash" hidden><h2>Sales</h2><div class="acts"><select id="day" aria-label="Which day"></select><button id="csv">Export CSV</button></div><div id="stats" class="bill" style="margin:12px 0;max-width:420px"></div>
 <p class="note">A refund counts against the day of the original order. The CSV is for reading sales and is not a backup.</p></main>
@@ -67,6 +69,7 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
  <div class="row"><button id="backup">Back up all data</button><label>Restore from a backup file<input type="file" id="restore" accept=".json,application/json"></label></div>
  <p class="note" id="bmsg"></p>
  <button id="pins">Change PINs</button>
+ <div class="row"><label>Default HSN/SAC code<input id="code"></label><button id="gston"></button><p class="note">Turn tax invoices on only after your accountant confirms the rates, codes and invoice layout. Numbers look like MARS/26-27/0001.</p></div>
  <div id="items"></div>
  <button id="add" class="on">Add product</button>
 </main>
@@ -82,8 +85,8 @@ function calc(lines,type,val,defRate){ // lines: {price(paise),qty,rate|null}
   const share=gross.map(g=>sub?Math.floor(disc*g/sub):0);
   let left=disc-share.reduce((a,b)=>a+b,0);
   for(let i=0;left>0;i++) if(share[i]<gross[i]){share[i]++;left--}
-  const gst=lines.reduce((a,l,i)=>{const r=l.rate??defRate;return a+Math.round((gross[i]-share[i])*r/(100+r))},0);
-  return {sub,disc,gst,total:sub-disc};
+  const tax=lines.map((l,i)=>{const r=l.rate??defRate,net=gross[i]-share[i],half=Math.round(net*r/(100+r)/2);return {net,r,half}});
+  return {sub,disc,gst:tax.reduce((a,x)=>a+2*x.half,0),total:sub-disc,tax};
 }
 const METHODS=["Cash","UPI","Card"];
 function payCheck(amounts,total){ // amounts: strings in METHODS order
@@ -104,10 +107,25 @@ function summary(orders){
 function csvText(orders){
   const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
   const n=p=>(p/100).toFixed(2);
-  const rows=[["Order","Date","Time","Status","Items","Subtotal","Discount","GST (unverified)","Total","Cash","UPI","Card","Reason"],
+  const rows=[["Invoice no","Order","Date","Time","Status","Items","Subtotal","Discount","GST","Total","Cash","UPI","Card","Reason"],
     ...orders.map(o=>{const by=m=>n(o.parts.filter(x=>x.m===m).reduce((a,x)=>a+x.p,0));
-      return [o.no,dayOf(o.at),new Date(o.at).toTimeString().slice(0,5),o.void?o.void.type:"Paid",o.lines.map(l=>l.qty+" x "+l.name).join("; "),n(o.sub),n(o.disc),n(o.gst),n(o.total),by("Cash"),by("UPI"),by("Card"),o.void?o.void.reason:""]})];
+      return [o.inv||"",o.no,dayOf(o.at),new Date(o.at).toTimeString().slice(0,5),o.void?o.void.type:"Paid",o.lines.map(l=>l.qty+" x "+l.name).join("; "),n(o.sub),n(o.disc),n(o.gst),n(o.total),by("Cash"),by("UPI"),by("Card"),o.void?o.void.reason:""]})];
   return rows.map(r=>r.map(cell).join(",")).join("\r\n");
+}
+const SELLER={name:"MARS",gstin:"36ACIFM2236L1Z0",address:["Plot No 1/Part in Survey Nos. 78, 79/A, 80/B, 81/B,","Gandimaisamma Mandal, Unnamed Road, Kompalli,","Hyderabad, Medchal Malkajgiri,","Telangana 500100"]};
+const fyOf=t=>{const d=new Date(t),y=d.getMonth()<3?d.getFullYear()-1:d.getFullYear();return String(y%100).padStart(2,"0")+"-"+String((y+1)%100).padStart(2,"0")};
+const invNo=(fy,n)=>"MARS/"+fy+"/"+String(n).padStart(4,"0");
+function invoiceText(o,sample){
+  const n=p=>"₹"+(p/100).toFixed(2),c=o.cust||{};
+  const taxable=o.lines.reduce((a,l)=>a+l.net-2*l.half,0),half=o.lines.reduce((a,l)=>a+l.half,0);
+  return [sample?"SAMPLE - NOT A TAX INVOICE":"TAX INVOICE",...(o.void?["*** "+o.void.type.toUpperCase()+" ***","Reason: "+o.void.reason]:[]),"",
+    SELLER.name,...SELLER.address,"GSTIN: "+SELLER.gstin,"",
+    "Invoice no: "+(sample?"SAMPLE":o.inv),"Date: "+new Date(o.at).toLocaleDateString("en-GB"),"Place of supply: Telangana (36)","Reverse charge: No",
+    ...(c.name||c.address||c.gstin?["","Customer: "+(c.name||""),...(c.address?["Address: "+c.address]:[]),...(c.gstin?["GSTIN: "+c.gstin]:[])]:[]),"",
+    ...o.lines.flatMap(l=>[l.name,"  HSN/SAC "+(l.code||"-")+" | "+l.qty+" x "+n(l.price),...(l.qty*l.price>l.net?["  Discount -"+n(l.qty*l.price-l.net)]:[]),
+      "  Taxable "+n(l.net-2*l.half),"  CGST "+(l.r/2)+"% "+n(l.half)+" | SGST "+(l.r/2)+"% "+n(l.half),"  Amount "+n(l.net)]),"",
+    "Taxable value: "+n(taxable),"CGST: "+n(half),"SGST: "+n(half),"Total: "+n(o.total),"",
+    ...o.parts.map(x=>"Paid by "+x.m+": "+n(x.p)+(x.m==="UPI"?" (recorded, not verified)":"")),"","For MARS","","Authorised signatory: ____________"].join("\n");
 }
 /*end*/
 const $=id=>document.getElementById(id), rs=p=>"₹"+(p/100).toFixed(2);
@@ -116,6 +134,7 @@ const valid=d=>d&&Array.isArray(d.menu)&&typeof d.cart==="object"&&d.cart&&(!d.o
 const load=()=>{try{const raw=localStorage.getItem("mars1");if(!raw)return null;const d=JSON.parse(raw);if(valid(d))return d;broken=true}catch(e){broken=true}return null};
 let S=load()||{rate:5,menu:CATS.map((c,i)=>({id:i+1,cat:c,name:"Sample item "+(i+1),price:(i+1)*2000+6000,rate:null,on:true})),cart:{},dtype:"pct",dval:""};
 let cat=CATS[0];
+S.code??="996331";
 const save=()=>{if(broken)return false;try{localStorage.setItem("mars1",JSON.stringify(S));return true}catch(e){return false}};
 function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 function qty(id,d){const n=Math.min(999,(S.cart[id]||0)+d);if(n>0)S.cart[id]=n;else delete S.cart[id];draw()}
@@ -141,17 +160,22 @@ function totals(){
 }
 function editor(){
   const field=(label,node)=>el("label",{},label,node);
-  $("rate").value=S.rate;
+  $("rate").value=S.rate;$("code").value=S.code;
+  const g=$("gston");let sure=false;g.textContent=S.gstOn?"Tax invoices: ON":"Tax invoices: OFF";g.className=S.gstOn?"on":"";
+  g.onclick=()=>{if(!sure){sure=true;g.textContent=S.gstOn?"Tap again to turn OFF":"Accountant confirmed? Tap again";return}S.gstOn=!S.gstOn;save();editor()};
   $("items").replaceChildren(...S.menu.map(p=>{
     const name=el("input",{id:"n"+p.id,value:p.name,onchange:e=>{p.name=e.target.value.trim()||p.name;e.target.value=p.name;save()}});
     const price=el("input",{id:"p"+p.id,inputMode:"decimal",value:p.price?(p.price/100).toFixed(2):"",placeholder:"Set price",onchange:e=>{const v=toPaise(e.target.value);if(v!==null)p.price=v;e.target.value=p.price?(p.price/100).toFixed(2):"";save()}});
     const sel=el("select",{id:"c"+p.id,onchange:e=>{p.cat=e.target.value;save()}},...CATS.map(c=>el("option",{textContent:c})));sel.value=p.cat;
     const rate=el("input",{id:"r"+p.id,inputMode:"decimal",value:p.rate??"",placeholder:"Default",onchange:e=>{p.rate=parseRate(e.target.value,p.rate,null);e.target.value=p.rate??"";save()}});
     const tog=el("button",{textContent:p.on?"Enabled":"Disabled",className:p.on?"on":"",onclick:()=>{p.on=!p.on;if(!p.on)delete S.cart[p.id];save();editor()}});
-    return el("div",{className:"row"},field("Name",name),field("Price ₹",price),field("Category",sel),field("GST % override",rate),field("On billing screen",tog));
+    const code=el("input",{id:"h"+p.id,value:p.code||"",placeholder:"Default",onchange:e=>{p.code=e.target.value.trim();save()}});
+    return el("div",{className:"row"},field("Name",name),field("Price ₹",price),field("Category",sel),field("GST % override",rate),field("HSN/SAC override",code),field("On billing screen",tog));
   }));
 }
 function parseRate(s,old,blank){if(!s.trim())return blank;const n=Number(s);return n>=0&&n<=100?n:old}
+$("print").onclick=()=>window.print();
+$("code").onchange=e=>{S.code=e.target.value.trim();save()};
 $("rate").onchange=e=>{S.rate=parseRate(e.target.value,S.rate,S.rate);e.target.value=S.rate;save()};
 $("add").onclick=()=>{const id=Math.max(0,...S.menu.map(p=>p.id))+1;S.menu.push({id,cat,name:"New product",price:0,rate:null,on:true});save();editor();$("n"+id).focus()};
 let role=null,setup=null,idle=Date.now();
@@ -218,7 +242,9 @@ $("take").onclick=()=>{
   function check(){const c=payCheck(inputs.map(i=>i.value),t.total);done.disabled=!c.ok;
     status.textContent=c.ok?"Amounts match the total.":c.left>0?rs(c.left)+" still to pay":rs(-c.left)+" more than the total";return c}
   function finish(){const c=check();if(!c.ok)return;done.disabled=true;
-    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map(l=>({name:l.name,qty:l.qty,price:l.price})),...t,parts:c.parts,by:role};
+    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map((l,i)=>({name:l.name,qty:l.qty,price:l.price,code:l.code||S.code,...t.tax[i]})),...t,parts:c.parts,by:role};
+    delete o.tax;
+    if(S.gstOn){const fy=fyOf(o.at);S.inv=S.inv||{};S.inv[fy]=(S.inv[fy]||0)+1;o.inv=invNo(fy,S.inv[fy])}
     S.seq=o.no;(S.orders=S.orders||[]).push(o);S.cart={};S.dval="";$("dval").value="";
     receipt(o,save())}
   $("paybox").replaceChildren(...METHODS.map((m,i)=>el("div",{className:"pay"},
@@ -228,15 +254,19 @@ $("take").onclick=()=>{
 };
 const when=t=>new Date(t).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"});
 function receiptText(o){
-  return ["MARS","Kompally, Telangana","PRACTICE RECEIPT, NOT A TAX INVOICE",...(o.void?["*** "+o.void.type.toUpperCase()+" ***","Reason: "+o.void.reason]:[]),"","Order #"+o.no,when(o.at),"",
+  return ["MARS","Kompalli, Hyderabad",o.inv?"PAYMENT RECEIPT":"PRACTICE RECEIPT, NOT A TAX INVOICE",...(o.void?["*** "+o.void.type.toUpperCase()+" ***","Reason: "+o.void.reason]:[]),"","Order #"+o.no,when(o.at),"",
     ...o.lines.map(l=>l.name+"\n  "+l.qty+" x "+rs(l.price)+" = "+rs(l.qty*l.price)),"",
     "Subtotal: "+rs(o.sub),...(o.disc?["Discount: -"+rs(o.disc)]:[]),"Total: "+rs(o.total),"",
     ...(o.parts.length?o.parts.map(x=>x.m+": "+rs(x.p)+(x.m==="UPI"?" (recorded, not verified)":"")):["No payment due"])].join("\n");
 }
 function receipt(o,saved=true,old=false){
-  const text=receiptText(o);show("rcpt");
-  $("rtext").textContent=text;$("rstat").textContent=saved?"Paid. Saved on this iPad, not synced.":"Paid, but this iPad could not save the order. Share or copy the receipt now.";
-  $("wa").href="https://wa.me/?text="+encodeURIComponent(text);$("copy").textContent="Copy receipt";
+  show("rcpt");let text,asInvoice=!!o.inv;
+  const render=()=>{text=asInvoice?invoiceText(o,!o.inv):receiptText(o);$("rtext").textContent=text;$("wa").href="https://wa.me/?text="+encodeURIComponent(text);$("copy").textContent="Copy";
+    $("kind").textContent=asInvoice?"Show simple receipt":o.inv?"Show tax invoice":"Preview GST invoice";$("kind").hidden=!o.lines[0].net&&o.lines[0].net!==0;$("cust").hidden=!asInvoice;
+    $("cwarn").textContent=asInvoice&&o.total>=5000000&&!(o.cust?.name&&o.cust?.address)?"This bill is ₹50,000 or more: add the customer's name and address.":""};
+  $("kind").onclick=()=>{asInvoice=!asInvoice;render()};
+  for(const [id,key] of [["cname","name"],["caddr","address"],["cgst","gstin"]]){$(id).value=o.cust?.[key]||"";$(id).onchange=e=>{o.cust={...o.cust,[key]:e.target.value.trim()};save();render()}}
+  render();$("rstat").textContent=saved?"Paid. Saved on this iPad, not synced.":"Paid, but this iPad could not save the order. Share or copy the receipt now.";
   $("copy").onclick=()=>{const fail=()=>{getSelection().selectAllChildren($("rtext"));$("copy").textContent="Selected, now tap Copy"};
     try{navigator.clipboard.writeText(text).then(()=>$("copy").textContent="Copied",fail)}catch(e){fail()}};
   if(old) $("rstat").textContent=o.void?o.void.type+". The record is kept.":"Paid. Saved on this iPad, not synced.";
@@ -275,7 +305,7 @@ $("csv").onclick=()=>role==="admin"&&giveFile("mars-sales-"+$("day").value+".csv
 function history(){
   const all=[...(S.orders||[])].reverse();
   $("olist").replaceChildren(...(all.length?all.map(o=>el("button",{className:"order",onclick:()=>receipt(o,true,true)},
-    el("span",{textContent:"#"+o.no+" · "+when(o.at)+" · on this iPad"}),el("b",{textContent:(o.void?o.void.type+" · ":"")+rs(o.total)}))):[el("p",{className:"note",textContent:"No orders yet."})]));
+    el("span",{textContent:(o.inv||"#"+o.no)+" · "+when(o.at)+" · on this iPad"}),el("b",{textContent:(o.void?o.void.type+" · ":"")+rs(o.total)}))):[el("p",{className:"note",textContent:"No orders yet."})]));
 }
 $("backup").onclick=async()=>{
   const name="mars-backup-"+new Date().toLocaleDateString("en-CA")+".json",file=new File([JSON.stringify(S)],name,{type:"application/json"});
@@ -289,7 +319,7 @@ $("restore").onchange=async e=>{
   if(!valid(d)){$("bmsg").textContent="That file is not a MARS backup. Nothing changed.";return}
   pending=d;
   $("bmsg").replaceChildren("This replaces everything here ("+(S.orders||[]).length+" orders) with the backup ("+(d.orders||[]).length+" orders). ",
-    el("button",{textContent:"Replace data",onclick:()=>{S={...pending,auth:S.auth,tries:S.tries,until:S.until};broken=false;const ok=save();editor();$("dtype").value=S.dtype;$("dval").value=S.dval;$("bmsg").textContent=ok?"Backup restored.":"Could not save the backup on this iPad."}}));
+    el("button",{textContent:"Replace data",onclick:()=>{const inv={...pending.inv};for(const k in S.inv||{})inv[k]=Math.max(inv[k]||0,S.inv[k]);S={code:"996331",...pending,inv,auth:S.auth,tries:S.tries,until:S.until};broken=false;const ok=save();editor();$("dtype").value=S.dtype;$("dval").value=S.dval;$("bmsg").textContent=ok?"Backup restored.":"Could not save the backup on this iPad."}}));
 };
 const net=()=>$("net").textContent=broken?"Saved data cannot be read. Do not bill; restore a backup.":navigator.onLine?"Online":"Offline · bills still save";
 addEventListener("online",net);addEventListener("offline",net);net();
