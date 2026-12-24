@@ -37,10 +37,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1p
 .row{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:10px}
 .row label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.row input,.row select{width:100%;font-size:16px;color:var(--ink)}
 body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:none!important}
+header{flex-wrap:wrap}
+.queue{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));margin-bottom:24px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.card h3{margin:0;font-size:26px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}.card h3 span{font-size:16px;font-weight:400;color:var(--mute)}
+.card ul{margin:0;padding:0;list-style:none;font-size:20px;flex:1}
+.states{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.states button{min-height:64px;padding:0 4px}
 body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#lock{display:grid;gap:12px;max-width:320px;margin:15vh auto 0;text-align:center}#lock input{font-size:24px;text-align:center;letter-spacing:.4em}
 </style></head><body class="locked">
 <form id="lock" autocomplete="off"><h1>MARS</h1><label id="ltitle" for="pin">Enter PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="6"><button class="on" id="pinok">Continue</button><p class="note" id="lmsg" role="status"></p></form>
-<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="dashb">Sales</button><button id="histb">Orders</button><button id="lockb">Lock</button><button id="mode">Edit menu</button></div></header>
+<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="barb">Barista</button><button id="dashb">Sales</button><button id="histb">Orders</button><button id="lockb">Lock</button><button id="mode">Edit menu</button></div></header>
 
 <main id="sell" class="layout">
  <section><nav class="tabs" id="tabs"></nav><div class="tiles" id="tiles"></div></section>
@@ -61,6 +67,7 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
 <div id="voidbox" class="row" hidden><label>Reason for cancelling or refunding<input id="reason" maxlength="200"></label><button id="vcancel">Cancel order</button><button id="vrefund">Refund order</button><p class="note" id="vmsg"></p></div></main>
 <main id="dash" hidden><h2>Sales</h2><div class="acts"><select id="day" aria-label="Which day"></select><button id="csv">Export CSV</button></div><div id="stats" class="bill" style="margin:12px 0;max-width:420px"></div>
 <p class="note">A refund counts against the day of the original order. The CSV is for reading sales and is not a backup.</p></main>
+<main id="bar" hidden><p class="note" id="qmsg" role="status"></p><h2 id="activeh">To prepare</h2><div class="queue" id="active"></div><h2 id="readyh">Ready for pickup</h2><div class="queue" id="ready"></div></main>
 <main id="hist" hidden><h2>Orders</h2><div id="olist"></div><button id="back">Back to billing</button></main>
 
 <main id="admin" hidden>
@@ -223,14 +230,14 @@ $("lock").onsubmit=async e=>{
 };
 $("lockb").onclick=()=>lock();
 $("pins").onclick=()=>lock(true);
-for(const ev of ["pointerdown","keydown","input"]) addEventListener(ev,()=>{if(role&&Date.now()-idle>300000)return lock();idle=Date.now()},true);
-const idleCheck=()=>{if(role&&Date.now()-idle>300000)lock()};
+for(const ev of ["pointerdown","keydown","input"]) addEventListener(ev,e=>{if(!$("bar").hidden&&$("bar").contains(e.target))return;if(role&&Date.now()-idle>300000)return lock();idle=Date.now()},true);
+const idleCheck=()=>{if(role&&$("bar").hidden&&Date.now()-idle>300000)lock()};
 setInterval(idleCheck,10000);addEventListener("visibilitychange",idleCheck);
 function show(v){
   if(v==="admin"&&role!=="admin")return;
-  for(const id of ["sell","admin","rcpt","hist","dash"]) $(id).hidden=id!==v;
+  for(const id of ["sell","admin","rcpt","hist","dash","bar"]) $(id).hidden=id!==v;
   $("jump").hidden=v!=="sell";$("mode").textContent=v==="admin"?"Back to billing":"Edit menu";
-  if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history(); if(v==="dash")dashboard();
+  if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history(); if(v==="dash")dashboard(); if(v==="bar")barista();
 }
 $("mode").onclick=()=>show($("admin").hidden?"admin":"sell");
 $("histb").onclick=()=>show("hist");
@@ -242,7 +249,7 @@ $("take").onclick=()=>{
   function check(){const c=payCheck(inputs.map(i=>i.value),t.total);done.disabled=!c.ok;
     status.textContent=c.ok?"Amounts match the total.":c.left>0?rs(c.left)+" still to pay":rs(-c.left)+" more than the total";return c}
   function finish(){const c=check();if(!c.ok)return;done.disabled=true;
-    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map((l,i)=>({name:l.name,qty:l.qty,price:l.price,code:l.code||S.code,...t.tax[i]})),...t,parts:c.parts,by:role};
+    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map((l,i)=>({name:l.name,qty:l.qty,price:l.price,code:l.code||S.code,...t.tax[i]})),...t,parts:c.parts,by:role,prep:"Pending"};
     delete o.tax;
     if(S.gstOn){const fy=fyOf(o.at);S.inv=S.inv||{};S.inv[fy]=(S.inv[fy]||0)+1;o.inv=invNo(fy,S.inv[fy])}
     S.seq=o.no;(S.orders=S.orders||[]).push(o);S.cart={};S.dval="";$("dval").value="";
@@ -282,6 +289,19 @@ function receipt(o,saved=true,old=false){
   $("share").onclick=()=>navigator.share({text}).catch(()=>{});
   scrollTo(0,0);
 }
+function barista(){
+  const all=(S.orders||[]).filter(o=>o.prep&&!o.void),today=dayOf(Date.now());
+  const active=all.filter(o=>o.prep!=="Ready"),ready=all.filter(o=>o.prep==="Ready"&&dayOf(o.at)===today).reverse();
+  const card=o=>el("article",{className:"card"},
+    el("h3",{},"#"+o.no,el("span",{textContent:dayOf(o.at)===today?new Date(o.at).toLocaleTimeString("en-IN",{timeStyle:"short"}):when(o.at)})),
+    el("ul",{},...o.lines.map(l=>el("li",{textContent:l.qty+" × "+l.name}))),
+    el("div",{className:"states"},...["Pending","Preparing","Ready"].map(p=>el("button",{textContent:p,className:o.prep===p?"on":"",ariaPressed:String(o.prep===p),
+      onclick:()=>{const old=o.prep;o.prep=p;const ok=save();if(!ok)o.prep=old;barista();$("qmsg").textContent=ok?"":"Could not save the status on this iPad."}}))));
+  const fill=(id,list,empty)=>$(id).replaceChildren(...(list.length?list.map(card):[el("p",{className:"note",textContent:empty})]));
+  fill("active",active,"No orders waiting.");fill("ready",ready,"Nothing ready yet.");
+  $("activeh").textContent="To prepare ("+active.length+")";$("readyh").textContent="Ready for pickup ("+ready.length+")";
+}
+$("barb").onclick=()=>show("bar");
 const picked=()=>{const d=$("day").value;return (S.orders||[]).filter(o=>d==="all"||dayOf(o.at)===d)};
 function dashboard(){
   const today=dayOf(Date.now()),days=[...new Set((S.orders||[]).map(o=>dayOf(o.at)))].filter(d=>d!==today).sort().reverse();
