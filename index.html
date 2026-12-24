@@ -83,7 +83,7 @@ body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#l
 </main>
 
 <script>
-const CATS=["Hot Coffee","Cold Coffee","Snacks / Food","Desserts","Non-coffee Beverages","Add-ons"];
+const CATS=["Hot Coffee","Cold Coffee","Snacks / Food","Desserts","Non-coffee Beverages","Matcha","Ube","Add-ons"];
 /*logic*/
 function toPaise(s){const m=/^(\d{0,7})(?:\.(\d{0,2}))?$/.exec(String(s).trim());return m?(+m[1]||0)*100+ +((m[2]||"").padEnd(2,"0")):null}
 function calc(lines,type,val,defRate){ // lines: {price(paise),qty,rate|null}
