@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MARS POS</title><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#f6f5f3">
+<style>
+/* Layout: category tabs + product tiles left, bill right; bill drops below on narrow screens */
+:root{color-scheme:light;--bg:#f6f5f3;--card:#fff;--ink:#1d1a18;--mute:#6d665f;--line:#e2ddd6;--mars:#a63d1f}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 Inter,system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px 90px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
+h1{margin:0;font-size:22px;letter-spacing:.3em;color:var(--mars)}
+h2{font-size:18px;margin:0 0 8px}
+button,input,select{font:inherit;color:inherit;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 14px}
+button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid var(--mars)}
+.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.layout{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:800px){.layout{grid-template-columns:minmax(0,1fr) 340px}body{padding-bottom:16px}#jump{display:none}.bill{position:sticky;top:env(safe-area-inset-top,0px);align-self:start}}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.tiles{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+.tile{min-height:104px;padding:12px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;gap:8px}
+.tile b,.num{font-variant-numeric:tabular-nums}
+.bill,.row{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.line .name{flex:1 1 100%;display:flex;justify-content:space-between;gap:8px}
+.line button{min-width:48px}.line .rm{margin-left:auto}
+.disc{display:flex;gap:8px;margin:12px 0}.disc input{flex:1;min-width:0}
+.sum{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
+.total{font-size:26px;font-weight:700;border-top:2px solid var(--ink);margin-top:6px;padding-top:8px}
+.note{color:var(--mute);font-size:13px}
+.wide{width:100%;margin-top:10px}
+.pay{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:8px;margin-top:8px}.pay input{width:100%}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;max-width:420px;font:14px/1.6 ui-monospace,Menlo,monospace}
+.acts{display:flex;flex-wrap:wrap;gap:8px}.acts a{display:inline-flex;align-items:center;min-height:48px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);text-decoration:none}
+.order{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:8px}
+#jump{position:fixed;left:0;right:0;bottom:0;margin:0 16px calc(12px + env(safe-area-inset-bottom,0px))}
+.row{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:10px}
+.row label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.row input,.row select{width:100%;font-size:16px;color:var(--ink)}
+body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:none!important}
+</style></head><body>
+<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="dashb">Sales</button><button id="histb">Orders</button><button id="mode">Edit menu</button></div></header>
+
+<main id="sell" class="layout">
+ <section><nav class="tabs" id="tabs"></nav><div class="tiles" id="tiles"></div></section>
+ <aside class="bill" id="bill">
+  <h2>Current bill</h2><div id="lines"></div>
+  <div class="disc"><select id="dtype" aria-label="Discount type"><option value="pct">Discount %</option><option value="amt">Discount ₹</option></select><input id="dval" inputmode="decimal" placeholder="0" aria-label="Discount value"></div>
+  <div id="totals"></div>
+  <button class="wide on" id="take">Take payment</button>
+  <div id="paybox" hidden></div>
+  <button class="wide" id="clear">Clear bill</button>
+  <p class="note">Test version. GST rates are not verified, and orders are saved only on this iPad, not synced. Do not use for sales.</p>
+ </aside>
+</main>
+<button id="jump" class="on"></button>
+
+<main id="rcpt" hidden><p id="rstat" class="note"></p><pre id="rtext"></pre><div class="acts"><button id="share">Share</button><button id="copy">Copy receipt</button><a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a><button id="next" class="on">New bill</button></div>
+<div id="voidbox" class="row" hidden><label>Reason for cancelling or refunding<input id="reason" maxlength="200"></label><button id="vcancel">Cancel order</button><button id="vrefund">Refund order</button><p class="note" id="vmsg"></p></div></main>
+<main id="dash" hidden><h2>Sales</h2><div class="acts"><select id="day" aria-label="Which day"></select><button id="csv">Export CSV</button></div><div id="stats" class="bill" style="margin:12px 0;max-width:420px"></div>
+<p class="note">A refund counts against the day of the original order. The CSV is for reading sales and is not a backup.</p></main>
+<main id="hist" hidden><h2>Orders</h2><div id="olist"></div><button id="back">Back to billing</button></main>
+
+<main id="admin" hidden>
+ <p class="note">Sample items are placeholders. Changes stay on this iPad only. No PIN protects this screen yet.</p>
+ <div class="row"><label>Default GST rate % (prices include GST)<input id="rate" inputmode="decimal"></label></div>
+ <div class="row"><button id="backup">Back up all data</button><label>Restore from a backup file<input type="file" id="restore" accept=".json,application/json"></label></div>
+ <p class="note" id="bmsg"></p>
+ <div id="items"></div>
+ <button id="add" class="on">Add product</button>
+</main>
+
+<script>
+const CATS=["Hot Coffee","Cold Coffee","Snacks / Food","Desserts","Non-coffee Beverages"];
+/*logic*/
+function toPaise(s){const m=/^(\d{0,7})(?:\.(\d{0,2}))?$/.exec(String(s).trim());return m?(+m[1]||0)*100+ +((m[2]||"").padEnd(2,"0")):null}
+function calc(lines,type,val,defRate){ // lines: {price(paise),qty,rate|null}
+  const gross=lines.map(l=>l.price*l.qty), sub=gross.reduce((a,b)=>a+b,0);
+  const v=toPaise(val)||0; // for %, v is hundredths of a percent
+  const disc=Math.min(sub,type==="pct"?Math.round(sub*Math.min(v,10000)/10000):v);
+  const share=gross.map(g=>sub?Math.floor(disc*g/sub):0);
+  let left=disc-share.reduce((a,b)=>a+b,0);
+  for(let i=0;left>0;i++) if(share[i]<gross[i]){share[i]++;left--}
+  const gst=lines.reduce((a,l,i)=>{const r=l.rate??defRate;return a+Math.round((gross[i]-share[i])*r/(100+r))},0);
+  return {sub,disc,gst,total:sub-disc};
+}
+const METHODS=["Cash","UPI","Card"];
+function payCheck(amounts,total){ // amounts: strings in METHODS order
+  const v=amounts.map(a=>toPaise(a||"0"));
+  if(v.includes(null)) return {ok:false,left:total,parts:[]};
+  const left=total-v.reduce((a,b)=>a+b,0);
+  return {ok:left===0,left,parts:v.map((p,i)=>({m:METHODS[i],p})).filter(x=>x.p>0)};
+}
+const dayOf=t=>new Date(t).toLocaleDateString("en-CA");
+function summary(orders){
+  const r={sales:0,count:0,Cash:0,UPI:0,Card:0,disc:0,cancelled:0,refunded:0};
+  for(const o of orders){
+    if(o.void){r[o.void.type==="Refunded"?"refunded":"cancelled"]+=o.total;continue}
+    r.sales+=o.total;r.count++;r.disc+=o.disc;for(const x of o.parts)r[x.m]+=x.p;
+  }
+  return r;
+}
+function csvText(orders){
+  const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  const n=p=>(p/100).toFixed(2);
+  const rows=[["Order","Date","Time","Status","Items","Subtotal","Discount","GST (unverified)","Total","Cash","UPI","Card","Reason"],
+    ...orders.map(o=>{const by=m=>n(o.parts.filter(x=>x.m===m).reduce((a,x)=>a+x.p,0));
+      return [o.no,dayOf(o.at),new Date(o.at).toTimeString().slice(0,5),o.void?o.void.type:"Paid",o.lines.map(l=>l.qty+" x "+l.name).join("; "),n(o.sub),n(o.disc),n(o.gst),n(o.total),by("Cash"),by("UPI"),by("Card"),o.void?o.void.reason:""]})];
+  return rows.map(r=>r.map(cell).join(",")).join("\r\n");
+}
+/*end*/
+const $=id=>document.getElementById(id), rs=p=>"₹"+(p/100).toFixed(2);
+let broken=false; // never overwrite saved data that cannot be read
+const valid=d=>d&&Array.isArray(d.menu)&&typeof d.cart==="object"&&d.cart&&(!d.orders||Array.isArray(d.orders));
+const load=()=>{try{const raw=localStorage.getItem("mars1");if(!raw)return null;const d=JSON.parse(raw);if(valid(d))return d;broken=true}catch(e){broken=true}return null};
+let S=load()||{rate:5,menu:CATS.map((c,i)=>({id:i+1,cat:c,name:"Sample item "+(i+1),price:(i+1)*2000+6000,rate:null,on:true})),cart:{},dtype:"pct",dval:""};
+let cat=CATS[0];
+const save=()=>{if(broken)return false;try{localStorage.setItem("mars1",JSON.stringify(S));return true}catch(e){return false}};
+function el(tag,props,...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function qty(id,d){const n=Math.min(999,(S.cart[id]||0)+d);if(n>0)S.cart[id]=n;else delete S.cart[id];draw()}
+function cartLines(){return S.menu.filter(p=>S.cart[p.id]&&p.on&&p.price>0).map(p=>({...p,qty:S.cart[p.id]}))}
+function draw(){
+  $("tabs").replaceChildren(...CATS.map(c=>el("button",{textContent:c,className:c===cat?"on":"",onclick:()=>{cat=c;draw()}})));
+  const shown=S.menu.filter(p=>p.cat===cat&&p.on&&p.price>0);
+  $("tiles").replaceChildren(...(shown.length?shown.map(p=>el("button",{className:"tile",onclick:()=>qty(p.id,1)},el("span",{textContent:p.name}),el("b",{textContent:rs(p.price)}))):[el("p",{className:"note",textContent:"No products here yet. Add one in Edit menu."})]));
+  const L=cartLines();
+  $("lines").replaceChildren(...(L.length?L.map(l=>el("div",{className:"line"},
+    el("div",{className:"name"},el("span",{textContent:l.name}),el("span",{className:"num",textContent:rs(l.price*l.qty)})),
+    el("button",{textContent:"−",ariaLabel:"One less",onclick:()=>qty(l.id,-1)}),el("span",{className:"num",textContent:l.qty}),
+    el("button",{textContent:"+",ariaLabel:"One more",onclick:()=>qty(l.id,1)}),el("button",{className:"rm",textContent:"Remove",onclick:()=>qty(l.id,-999)}))):[el("p",{className:"note",textContent:"Tap a product to add it."})]));
+  totals();
+}
+function totals(){
+  const L=cartLines(),t=calc(L,S.dtype,S.dval,S.rate);
+  const row=(a,b,c="sum")=>el("div",{className:c},el("span",{textContent:a}),el("span",{className:"num",textContent:b}));
+  $("totals").replaceChildren(row("Subtotal",rs(t.sub)),row("Discount","−"+rs(t.disc)),row("GST (included)",rs(t.gst)),row("Total",rs(t.total),"sum total"));
+  $("take").disabled=!L.length;$("paybox").hidden=true;
+  $("jump").textContent="View bill · "+L.reduce((a,l)=>a+l.qty,0)+" items · "+rs(t.total);
+  save();
+}
+function editor(){
+  const field=(label,node)=>el("label",{},label,node);
+  $("rate").value=S.rate;
+  $("items").replaceChildren(...S.menu.map(p=>{
+    const name=el("input",{id:"n"+p.id,value:p.name,onchange:e=>{p.name=e.target.value.trim()||p.name;e.target.value=p.name;save()}});
+    const price=el("input",{id:"p"+p.id,inputMode:"decimal",value:p.price?(p.price/100).toFixed(2):"",placeholder:"Set price",onchange:e=>{const v=toPaise(e.target.value);if(v!==null)p.price=v;e.target.value=p.price?(p.price/100).toFixed(2):"";save()}});
+    const sel=el("select",{id:"c"+p.id,onchange:e=>{p.cat=e.target.value;save()}},...CATS.map(c=>el("option",{textContent:c})));sel.value=p.cat;
+    const rate=el("input",{id:"r"+p.id,inputMode:"decimal",value:p.rate??"",placeholder:"Default",onchange:e=>{p.rate=parseRate(e.target.value,p.rate,null);e.target.value=p.rate??"";save()}});
+    const tog=el("button",{textContent:p.on?"Enabled":"Disabled",className:p.on?"on":"",onclick:()=>{p.on=!p.on;if(!p.on)delete S.cart[p.id];save();editor()}});
+    return el("div",{className:"row"},field("Name",name),field("Price ₹",price),field("Category",sel),field("GST % override",rate),field("On billing screen",tog));
+  }));
+}
+function parseRate(s,old,blank){if(!s.trim())return blank;const n=Number(s);return n>=0&&n<=100?n:old}
+$("rate").onchange=e=>{S.rate=parseRate(e.target.value,S.rate,S.rate);e.target.value=S.rate;save()};
+$("add").onclick=()=>{const id=Math.max(0,...S.menu.map(p=>p.id))+1;S.menu.push({id,cat,name:"New product",price:0,rate:null,on:true});save();editor();$("n"+id).focus()};
+function show(v){
+  for(const id of ["sell","admin","rcpt","hist","dash"]) $(id).hidden=id!==v;
+  $("jump").hidden=v!=="sell";$("mode").textContent=v==="admin"?"Back to billing":"Edit menu";
+  if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history(); if(v==="dash")dashboard();
+}
+$("mode").onclick=()=>show($("admin").hidden?"admin":"sell");
+$("histb").onclick=()=>show("hist");
+$("back").onclick=$("next").onclick=()=>show("sell");
+$("take").onclick=()=>{
+  const L=cartLines(),t=calc(L,S.dtype,S.dval,S.rate);
+  const inputs=METHODS.map(m=>el("input",{id:"pay"+m,inputMode:"decimal",placeholder:"0.00",ariaLabel:m+" amount",oninput:check}));
+  const status=el("p",{className:"note"}),done=el("button",{className:"wide on",textContent:"Record payment",onclick:finish});
+  function check(){const c=payCheck(inputs.map(i=>i.value),t.total);done.disabled=!c.ok;
+    status.textContent=c.ok?"Amounts match the total.":c.left>0?rs(c.left)+" still to pay":rs(-c.left)+" more than the total";return c}
+  function finish(){const c=check();if(!c.ok)return;done.disabled=true;
+    const o={no:(S.seq||0)+1,at:Date.now(),lines:L.map(l=>({name:l.name,qty:l.qty,price:l.price})),...t,parts:c.parts};
+    S.seq=o.no;(S.orders=S.orders||[]).push(o);S.cart={};S.dval="";$("dval").value="";
+    receipt(o,save())}
+  $("paybox").replaceChildren(...METHODS.map((m,i)=>el("div",{className:"pay"},
+    el("button",{textContent:"All "+m,onclick:()=>{inputs.forEach((x,j)=>x.value=i===j?(t.total/100).toFixed(2):"");check()}}),inputs[i])),
+    el("p",{className:"note",textContent:"For a split payment, type each amount. UPI and card are recorded by hand, not verified."}),status,done);
+  $("paybox").hidden=false;check();$("paybox").scrollIntoView({block:"nearest"});
+};
+const when=t=>new Date(t).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"});
+function receiptText(o){
+  return ["MARS","Kompally, Telangana","PRACTICE RECEIPT, NOT A TAX INVOICE",...(o.void?["*** "+o.void.type.toUpperCase()+" ***","Reason: "+o.void.reason]:[]),"","Order #"+o.no,when(o.at),"",
+    ...o.lines.map(l=>l.name+"\n  "+l.qty+" x "+rs(l.price)+" = "+rs(l.qty*l.price)),"",
+    "Subtotal: "+rs(o.sub),...(o.disc?["Discount: -"+rs(o.disc)]:[]),"Total: "+rs(o.total),"",
+    ...(o.parts.length?o.parts.map(x=>x.m+": "+rs(x.p)+(x.m==="UPI"?" (recorded, not verified)":"")):["No payment due"])].join("\n");
+}
+function receipt(o,saved=true,old=false){
+  const text=receiptText(o);show("rcpt");
+  $("rtext").textContent=text;$("rstat").textContent=saved?"Paid. Saved on this iPad, not synced.":"Paid, but this iPad could not save the order. Share or copy the receipt now.";
+  $("wa").href="https://wa.me/?text="+encodeURIComponent(text);$("copy").textContent="Copy receipt";
+  $("copy").onclick=()=>{const fail=()=>{getSelection().selectAllChildren($("rtext"));$("copy").textContent="Selected, now tap Copy"};
+    try{navigator.clipboard.writeText(text).then(()=>$("copy").textContent="Copied",fail)}catch(e){fail()}};
+  if(old) $("rstat").textContent=o.void?o.void.type+". The record is kept.":"Paid. Saved on this iPad, not synced.";
+  $("voidbox").hidden=!!o.void;$("reason").value="";$("vmsg").textContent="";
+  let armed="";
+  const arm=(btn,type,label)=>{btn.textContent=label;btn.onclick=()=>{
+    const reason=$("reason").value.trim();
+    if(!reason){$("vmsg").textContent="Type a reason first.";return}
+    if(armed!==type){armed=type;$("vcancel").textContent="Cancel order";$("vrefund").textContent="Refund order";btn.textContent="Tap again to confirm";return}
+    o.void={type,reason,at:Date.now()};const ok=save();receipt(o,true,true);if(!ok)$("rstat").textContent="Could not save this change on the iPad."}};
+  arm($("vcancel"),"Cancelled","Cancel order");arm($("vrefund"),"Refunded","Refund order");
+  $("share").hidden=!navigator.share;
+  $("share").onclick=()=>navigator.share({text}).catch(()=>{});
+  scrollTo(0,0);
+}
+const picked=()=>{const d=$("day").value;return (S.orders||[]).filter(o=>d==="all"||dayOf(o.at)===d)};
+function dashboard(){
+  const today=dayOf(Date.now()),days=[...new Set((S.orders||[]).map(o=>dayOf(o.at)))].filter(d=>d!==today).sort().reverse();
+  const opt=(value,textContent)=>el("option",{value,textContent});
+  $("day").replaceChildren(opt(today,"Today"),...days.map(d=>opt(d,d)),opt("all","All days"));
+  stats();
+}
+function stats(){
+  const r=summary(picked());
+  const row=(a,b,c="sum")=>el("div",{className:c},el("span",{textContent:a}),el("span",{className:"num",textContent:b}));
+  $("stats").replaceChildren(row("Total sales",rs(r.sales),"sum total"),row("Orders",r.count),row("Cash collected",rs(r.Cash)),row("UPI recorded",rs(r.UPI)),row("Card recorded",rs(r.Card)),row("Discounts",rs(r.disc)),row("Cancelled",rs(r.cancelled)),row("Refunded",rs(r.refunded)));
+}
+$("dashb").onclick=()=>show("dash");
+$("day").onchange=stats;
+async function giveFile(name,text,type){
+  const file=new File([text],name,{type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  el("a",{href:URL.createObjectURL(file),download:name}).click();
+}
+$("csv").onclick=()=>giveFile("mars-sales-"+$("day").value+".csv","\ufeff"+csvText(picked()),"text/csv");
+function history(){
+  const all=[...(S.orders||[])].reverse();
+  $("olist").replaceChildren(...(all.length?all.map(o=>el("button",{className:"order",onclick:()=>receipt(o,true,true)},
+    el("span",{textContent:"#"+o.no+" · "+when(o.at)+" · on this iPad"}),el("b",{textContent:(o.void?o.void.type+" · ":"")+rs(o.total)}))):[el("p",{className:"note",textContent:"No orders yet."})]));
+}
+$("backup").onclick=async()=>{
+  const name="mars-backup-"+new Date().toLocaleDateString("en-CA")+".json",file=new File([JSON.stringify(S)],name,{type:"application/json"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  el("a",{href:URL.createObjectURL(file),download:name}).click();
+};
+let pending=null;
+$("restore").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;e.target.value="";
+  let d;try{d=JSON.parse(await f.text())}catch(x){}
+  if(!valid(d)){$("bmsg").textContent="That file is not a MARS backup. Nothing changed.";return}
+  pending=d;
+  $("bmsg").replaceChildren("This replaces everything here ("+(S.orders||[]).length+" orders) with the backup ("+(d.orders||[]).length+" orders). ",
+    el("button",{textContent:"Replace data",onclick:()=>{S=pending;broken=false;const ok=save();editor();$("dtype").value=S.dtype;$("dval").value=S.dval;$("bmsg").textContent=ok?"Backup restored.":"Could not save the backup on this iPad."}}));
+};
+const net=()=>$("net").textContent=broken?"Saved data cannot be read. Do not bill; restore a backup.":navigator.onLine?"Online":"Offline · bills still save";
+addEventListener("online",net);addEventListener("offline",net);net();
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+navigator.storage?.persist?.();
+$("dtype").value=S.dtype;$("dval").value=S.dval;
+$("dtype").onchange=e=>{S.dtype=e.target.value;totals()};
+$("dval").oninput=e=>{if(toPaise(e.target.value)===null)e.target.value=S.dval;S.dval=e.target.value;totals()};
+$("clear").onclick=()=>{S.cart={};S.dval="";$("dval").value="";draw()};
+$("jump").onclick=()=>$("bill").scrollIntoView({behavior:"smooth"});
+draw();
+</script>
+</body></html>
