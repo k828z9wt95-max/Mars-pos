@@ -37,7 +37,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border:1p
 .row label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.row input,.row select{width:100%;font-size:16px;color:var(--ink)}
 body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:none!important}
 </style></head><body>
-<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="histb">Orders</button><button id="mode">Edit menu</button></div></header>
+<header><div><h1>MARS</h1><span class="note" id="net" role="status"></span></div><div class="acts"><button id="dashb">Sales</button><button id="histb">Orders</button><button id="mode">Edit menu</button></div></header>
 
 <main id="sell" class="layout">
  <section><nav class="tabs" id="tabs"></nav><div class="tiles" id="tiles"></div></section>
@@ -53,7 +53,10 @@ body{margin:0;padding-top:max(12px,env(safe-area-inset-top))}[hidden]{display:no
 </main>
 <button id="jump" class="on"></button>
 
-<main id="rcpt" hidden><p id="rstat" class="note"></p><pre id="rtext"></pre><div class="acts"><button id="share">Share</button><button id="copy">Copy receipt</button><a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a><button id="next" class="on">New bill</button></div></main>
+<main id="rcpt" hidden><p id="rstat" class="note"></p><pre id="rtext"></pre><div class="acts"><button id="share">Share</button><button id="copy">Copy receipt</button><a id="wa" target="_blank" rel="noopener">Send on WhatsApp</a><button id="next" class="on">New bill</button></div>
+<div id="voidbox" class="row" hidden><label>Reason for cancelling or refunding<input id="reason" maxlength="200"></label><button id="vcancel">Cancel order</button><button id="vrefund">Refund order</button><p class="note" id="vmsg"></p></div></main>
+<main id="dash" hidden><h2>Sales</h2><div class="acts"><select id="day" aria-label="Which day"></select><button id="csv">Export CSV</button></div><div id="stats" class="bill" style="margin:12px 0;max-width:420px"></div>
+<p class="note">A refund counts against the day of the original order. The CSV is for reading sales and is not a backup.</p></main>
 <main id="hist" hidden><h2>Orders</h2><div id="olist"></div><button id="back">Back to billing</button></main>
 
 <main id="admin" hidden>
@@ -85,6 +88,23 @@ function payCheck(amounts,total){ // amounts: strings in METHODS order
   if(v.includes(null)) return {ok:false,left:total,parts:[]};
   const left=total-v.reduce((a,b)=>a+b,0);
   return {ok:left===0,left,parts:v.map((p,i)=>({m:METHODS[i],p})).filter(x=>x.p>0)};
+}
+const dayOf=t=>new Date(t).toLocaleDateString("en-CA");
+function summary(orders){
+  const r={sales:0,count:0,Cash:0,UPI:0,Card:0,disc:0,cancelled:0,refunded:0};
+  for(const o of orders){
+    if(o.void){r[o.void.type==="Refunded"?"refunded":"cancelled"]+=o.total;continue}
+    r.sales+=o.total;r.count++;r.disc+=o.disc;for(const x of o.parts)r[x.m]+=x.p;
+  }
+  return r;
+}
+function csvText(orders){
+  const cell=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+  const n=p=>(p/100).toFixed(2);
+  const rows=[["Order","Date","Time","Status","Items","Subtotal","Discount","GST (unverified)","Total","Cash","UPI","Card","Reason"],
+    ...orders.map(o=>{const by=m=>n(o.parts.filter(x=>x.m===m).reduce((a,x)=>a+x.p,0));
+      return [o.no,dayOf(o.at),new Date(o.at).toTimeString().slice(0,5),o.void?o.void.type:"Paid",o.lines.map(l=>l.qty+" x "+l.name).join("; "),n(o.sub),n(o.disc),n(o.gst),n(o.total),by("Cash"),by("UPI"),by("Card"),o.void?o.void.reason:""]})];
+  return rows.map(r=>r.map(cell).join(",")).join("\r\n");
 }
 /*end*/
 const $=id=>document.getElementById(id), rs=p=>"₹"+(p/100).toFixed(2);
@@ -132,9 +152,9 @@ function parseRate(s,old,blank){if(!s.trim())return blank;const n=Number(s);retu
 $("rate").onchange=e=>{S.rate=parseRate(e.target.value,S.rate,S.rate);e.target.value=S.rate;save()};
 $("add").onclick=()=>{const id=Math.max(0,...S.menu.map(p=>p.id))+1;S.menu.push({id,cat,name:"New product",price:0,rate:null,on:true});save();editor();$("n"+id).focus()};
 function show(v){
-  for(const id of ["sell","admin","rcpt","hist"]) $(id).hidden=id!==v;
+  for(const id of ["sell","admin","rcpt","hist","dash"]) $(id).hidden=id!==v;
   $("jump").hidden=v!=="sell";$("mode").textContent=v==="admin"?"Back to billing":"Edit menu";
-  if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history();
+  if(v==="sell")draw(); if(v==="admin")editor(); if(v==="hist")history(); if(v==="dash")dashboard();
 }
 $("mode").onclick=()=>show($("admin").hidden?"admin":"sell");
 $("histb").onclick=()=>show("hist");
@@ -156,25 +176,54 @@ $("take").onclick=()=>{
 };
 const when=t=>new Date(t).toLocaleString("en-IN",{dateStyle:"medium",timeStyle:"short"});
 function receiptText(o){
-  return ["MARS","Kompally, Telangana","PRACTICE RECEIPT, NOT A TAX INVOICE","","Order #"+o.no,when(o.at),"",
+  return ["MARS","Kompally, Telangana","PRACTICE RECEIPT, NOT A TAX INVOICE",...(o.void?["*** "+o.void.type.toUpperCase()+" ***","Reason: "+o.void.reason]:[]),"","Order #"+o.no,when(o.at),"",
     ...o.lines.map(l=>l.name+"\n  "+l.qty+" x "+rs(l.price)+" = "+rs(l.qty*l.price)),"",
     "Subtotal: "+rs(o.sub),...(o.disc?["Discount: -"+rs(o.disc)]:[]),"Total: "+rs(o.total),"",
     ...(o.parts.length?o.parts.map(x=>x.m+": "+rs(x.p)+(x.m==="UPI"?" (recorded, not verified)":"")):["No payment due"])].join("\n");
 }
-function receipt(o,saved=true){
+function receipt(o,saved=true,old=false){
   const text=receiptText(o);show("rcpt");
   $("rtext").textContent=text;$("rstat").textContent=saved?"Paid. Saved on this iPad, not synced.":"Paid, but this iPad could not save the order. Share or copy the receipt now.";
   $("wa").href="https://wa.me/?text="+encodeURIComponent(text);$("copy").textContent="Copy receipt";
   $("copy").onclick=()=>{const fail=()=>{getSelection().selectAllChildren($("rtext"));$("copy").textContent="Selected, now tap Copy"};
     try{navigator.clipboard.writeText(text).then(()=>$("copy").textContent="Copied",fail)}catch(e){fail()}};
+  if(old) $("rstat").textContent=o.void?o.void.type+". The record is kept.":"Paid. Saved on this iPad, not synced.";
+  $("voidbox").hidden=!!o.void;$("reason").value="";$("vmsg").textContent="";
+  let armed="";
+  const arm=(btn,type,label)=>{btn.textContent=label;btn.onclick=()=>{
+    const reason=$("reason").value.trim();
+    if(!reason){$("vmsg").textContent="Type a reason first.";return}
+    if(armed!==type){armed=type;$("vcancel").textContent="Cancel order";$("vrefund").textContent="Refund order";btn.textContent="Tap again to confirm";return}
+    o.void={type,reason,at:Date.now()};const ok=save();receipt(o,true,true);if(!ok)$("rstat").textContent="Could not save this change on the iPad."}};
+  arm($("vcancel"),"Cancelled","Cancel order");arm($("vrefund"),"Refunded","Refund order");
   $("share").hidden=!navigator.share;
   $("share").onclick=()=>navigator.share({text}).catch(()=>{});
   scrollTo(0,0);
 }
+const picked=()=>{const d=$("day").value;return (S.orders||[]).filter(o=>d==="all"||dayOf(o.at)===d)};
+function dashboard(){
+  const today=dayOf(Date.now()),days=[...new Set((S.orders||[]).map(o=>dayOf(o.at)))].filter(d=>d!==today).sort().reverse();
+  const opt=(value,textContent)=>el("option",{value,textContent});
+  $("day").replaceChildren(opt(today,"Today"),...days.map(d=>opt(d,d)),opt("all","All days"));
+  stats();
+}
+function stats(){
+  const r=summary(picked());
+  const row=(a,b,c="sum")=>el("div",{className:c},el("span",{textContent:a}),el("span",{className:"num",textContent:b}));
+  $("stats").replaceChildren(row("Total sales",rs(r.sales),"sum total"),row("Orders",r.count),row("Cash collected",rs(r.Cash)),row("UPI recorded",rs(r.UPI)),row("Card recorded",rs(r.Card)),row("Discounts",rs(r.disc)),row("Cancelled",rs(r.cancelled)),row("Refunded",rs(r.refunded)));
+}
+$("dashb").onclick=()=>show("dash");
+$("day").onchange=stats;
+async function giveFile(name,text,type){
+  const file=new File([text],name,{type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+  el("a",{href:URL.createObjectURL(file),download:name}).click();
+}
+$("csv").onclick=()=>giveFile("mars-sales-"+$("day").value+".csv","\ufeff"+csvText(picked()),"text/csv");
 function history(){
   const all=[...(S.orders||[])].reverse();
-  $("olist").replaceChildren(...(all.length?all.map(o=>el("button",{className:"order",onclick:()=>receipt(o)},
-    el("span",{textContent:"#"+o.no+" · "+when(o.at)+" · on this iPad"}),el("b",{textContent:rs(o.total)}))):[el("p",{className:"note",textContent:"No orders yet."})]));
+  $("olist").replaceChildren(...(all.length?all.map(o=>el("button",{className:"order",onclick:()=>receipt(o,true,true)},
+    el("span",{textContent:"#"+o.no+" · "+when(o.at)+" · on this iPad"}),el("b",{textContent:(o.void?o.void.type+" · ":"")+rs(o.total)}))):[el("p",{className:"note",textContent:"No orders yet."})]));
 }
 $("backup").onclick=async()=>{
   const name="mars-backup-"+new Date().toLocaleDateString("en-CA")+".json",file=new File([JSON.stringify(S)],name,{type:"application/json"});
