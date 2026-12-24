@@ -42,7 +42,7 @@ header{flex-wrap:wrap}
 .card{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
 .card h3{margin:0;font-size:26px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}.card h3 span{font-size:16px;font-weight:400;color:var(--mute)}
 .card ul{margin:0;padding:0;list-style:none;font-size:20px;flex:1}
-.states{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.states button{min-height:64px;padding:0 4px}
+.states{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.states button{min-height:64px;padding:0 4px}.card .pickup{min-height:64px;margin:0;border:2px solid var(--mars);color:var(--mars);font-weight:700}
 body.locked>:not(#lock){display:none!important}#lock{display:none}body.locked>#lock{display:grid;gap:12px;max-width:320px;margin:15vh auto 0;text-align:center}#lock input{font-size:24px;text-align:center;letter-spacing:.4em}
 </style></head><body class="locked">
 <form id="lock" autocomplete="off"><h1>MARS</h1><label id="ltitle" for="pin">Enter PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="6"><button class="on" id="pinok">Continue</button><p class="note" id="lmsg" role="status"></p></form>
@@ -290,16 +290,21 @@ function receipt(o,saved=true,old=false){
   scrollTo(0,0);
 }
 function barista(){
-  const all=(S.orders||[]).filter(o=>o.prep&&!o.void),today=dayOf(Date.now());
+  const all=(S.orders||[]).filter(o=>o.prep&&!o.void&&!o.picked),today=dayOf(Date.now());
   const active=all.filter(o=>o.prep!=="Ready"),ready=all.filter(o=>o.prep==="Ready"&&dayOf(o.at)===today).reverse();
   const card=o=>el("article",{className:"card"},
     el("h3",{},"#"+o.no,el("span",{textContent:dayOf(o.at)===today?new Date(o.at).toLocaleTimeString("en-IN",{timeStyle:"short"}):when(o.at)})),
     el("ul",{},...o.lines.map(l=>el("li",{textContent:l.qty+" × "+l.name}))),
     el("div",{className:"states"},...["Pending","Preparing","Ready"].map(p=>el("button",{textContent:p,className:o.prep===p?"on":"",ariaPressed:String(o.prep===p),
-      onclick:()=>{const old=o.prep;o.prep=p;const ok=save();if(!ok)o.prep=old;barista();$("qmsg").textContent=ok?"":"Could not save the status on this iPad."}}))));
+      onclick:()=>{const old=o.prep;o.prep=p;const ok=save();if(!ok)o.prep=old;barista();$("qmsg").textContent=ok?"":"Could not save the status on this iPad."}}))),
+    ...(o.prep==="Ready"?[el("button",{className:"wide pickup",textContent:"Picked up",onclick:()=>pickup(o)})]:[]));
   const fill=(id,list,empty)=>$(id).replaceChildren(...(list.length?list.map(card):[el("p",{className:"note",textContent:empty})]));
   fill("active",active,"No orders waiting.");fill("ready",ready,"Nothing ready yet.");
   $("activeh").textContent="To prepare ("+active.length+")";$("readyh").textContent="Ready for pickup ("+ready.length+")";
+}
+function pickup(o){
+  o.picked=Date.now();if(!save()){delete o.picked;$("qmsg").textContent="Could not save on this iPad.";return}
+  barista();$("qmsg").replaceChildren("Order #"+o.no+" picked up. ",el("button",{textContent:"Undo",onclick:()=>{delete o.picked;if(!save())o.picked=Date.now();barista();$("qmsg").textContent=""}}));
 }
 $("barb").onclick=()=>show("bar");
 const picked=()=>{const d=$("day").value;return (S.orders||[]).filter(o=>d==="all"||dayOf(o.at)===d)};
